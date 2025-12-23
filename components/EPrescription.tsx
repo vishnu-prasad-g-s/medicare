@@ -1,0 +1,326 @@
+import React, { useState, useEffect } from 'react';
+import { jsPDF } from "jspdf";
+import { generatePrescriptionData } from '../services/geminiService';
+import { savePrescription, getPrescriptions } from '../services/storageService';
+import { Prescription, UserProfile } from '../types';
+
+interface EPrescriptionProps {
+  userProfile: UserProfile | null;
+}
+
+export const EPrescription: React.FC<EPrescriptionProps> = ({ userProfile }) => {
+  const [view, setView] = useState<'list' | 'create' | 'details'>('list');
+  const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
+  const [loading, setLoading] = useState(false);
+  
+  // Creation Form State
+  const [symptoms, setSymptoms] = useState('');
+  const [patientName, setPatientName] = useState(userProfile?.name || '');
+  const [patientAge, setPatientAge] = useState(userProfile?.age || '');
+  
+  // Selected Prescription
+  const [selectedRx, setSelectedRx] = useState<Prescription | null>(null);
+
+  useEffect(() => {
+    loadPrescriptions();
+  }, []);
+
+  const loadPrescriptions = async () => {
+    setLoading(true);
+    const data = await getPrescriptions();
+    setPrescriptions(data);
+    setLoading(false);
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      const generatedData = await generatePrescriptionData(patientName, patientAge, symptoms);
+      
+      const newRx: Prescription = {
+        id: Date.now().toString(),
+        date: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+        digitalSignatureId: Math.random().toString(36).substring(7),
+        ...generatedData
+      };
+
+      await savePrescription(newRx);
+      await loadPrescriptions();
+      setView('list');
+      setSymptoms('');
+    } catch (error) {
+      console.error("Failed to generate Rx", error);
+      alert("Failed to generate prescription. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const generatePDF = (rx: Prescription) => {
+    const doc = new jsPDF();
+    const primaryColor = '#0d9488'; // Teal
+    
+    // Header
+    doc.setFillColor(240, 253, 250); // Light teal background
+    doc.rect(0, 0, 210, 40, 'F');
+    
+    doc.setTextColor(13, 148, 136); // Teal text
+    doc.setFontSize(22);
+    doc.setFont("helvetica", "bold");
+    doc.text("HealthMate E-Clinic", 20, 20);
+    
+    doc.setFontSize(10);
+    doc.setTextColor(100, 100, 100);
+    doc.setFont("helvetica", "normal");
+    doc.text("123 Digital Health Way, Cloud City", 20, 28);
+    doc.text("Ph: +1-800-HEALTH-AI", 20, 33);
+
+    // Doctor Info
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(12);
+    doc.setFont("helvetica", "bold");
+    doc.text(`Dr. ${rx.doctorName}`, 140, 20);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.text(rx.doctorSpecialization, 140, 26);
+    doc.text(`Date: ${rx.date}`, 140, 32);
+
+    // Patient Info
+    doc.setDrawColor(200, 200, 200);
+    doc.line(20, 45, 190, 45);
+    
+    doc.setFontSize(11);
+    doc.text(`Patient Name: ${rx.patientName}`, 20, 55);
+    doc.text(`Age: ${rx.patientAge} Years`, 140, 55);
+    doc.text(`Diagnosis: ${rx.diagnosis}`, 20, 63);
+
+    // Rx Symbol
+    doc.setFontSize(24);
+    doc.setFont("times", "italic");
+    doc.text("Prescription", 20, 80);
+
+    // Medicines Table Header
+    let yPos = 90;
+    doc.setFillColor(245, 245, 245);
+    doc.rect(20, 84, 170, 10, 'F');
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.text("Medicine Name", 25, 90);
+    doc.text("Dosage", 90, 90);
+    doc.text("Freq.", 120, 90);
+    doc.text("Duration", 150, 90);
+
+    // Medicines List
+    doc.setFont("helvetica", "normal");
+    yPos += 8;
+    
+    rx.medicines.forEach((med) => {
+      doc.text(med.name, 25, yPos);
+      doc.text(med.dosage, 90, yPos);
+      doc.text(med.frequency, 120, yPos);
+      doc.text(med.duration, 150, yPos);
+      
+      yPos += 5;
+      doc.setFontSize(9);
+      doc.setTextColor(100, 100, 100);
+      doc.text(`Note: ${med.instructions}`, 25, yPos);
+      doc.setTextColor(0, 0, 0);
+      doc.setFontSize(10);
+      
+      yPos += 10;
+      // Draw light line
+      doc.setDrawColor(240, 240, 240);
+      doc.line(20, yPos - 7, 190, yPos - 7);
+    });
+
+    // Notes
+    yPos += 10;
+    doc.setFont("helvetica", "bold");
+    doc.text("Doctor's Advice:", 20, yPos);
+    doc.setFont("helvetica", "normal");
+    const splitNotes = doc.splitTextToSize(rx.notes, 170);
+    doc.text(splitNotes, 20, yPos + 6);
+
+    // Footer / Signature
+    const pageHeight = doc.internal.pageSize.height;
+    
+    doc.setFont("times", "italic");
+    doc.setFontSize(14);
+    doc.text(`Signed by Dr. ${rx.doctorName}`, 140, pageHeight - 40);
+    
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(150, 150, 150);
+    doc.text(`Digitally Signed ID: ${rx.digitalSignatureId}`, 140, pageHeight - 35);
+    doc.text("Generated by HealthMate AI. Valid for reference only.", 20, pageHeight - 15);
+
+    doc.save(`Prescription_${rx.patientName}_${rx.date}.pdf`);
+  };
+
+  if (view === 'create') {
+    return (
+      <div className="max-w-2xl mx-auto animate-fade-in">
+        <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-sm border border-slate-200 dark:border-slate-700 p-8 transition-colors">
+          <div className="flex items-center gap-4 mb-6">
+            <button onClick={() => setView('list')} className="p-2 -ml-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <h2 className="text-2xl font-bold text-slate-800 dark:text-white">New Prescription</h2>
+          </div>
+          
+          <form onSubmit={handleCreate} className="space-y-5">
+            <div className="grid grid-cols-2 gap-4">
+                <div>
+                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Patient Name</label>
+                    <input 
+                        type="text" 
+                        value={patientName}
+                        onChange={(e) => setPatientName(e.target.value)}
+                        className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-teal-500 text-slate-900 dark:text-white"
+                        required
+                    />
+                </div>
+                <div>
+                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Age</label>
+                    <input 
+                        type="text" 
+                        value={patientAge}
+                        onChange={(e) => setPatientAge(e.target.value)}
+                        className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-teal-500 text-slate-900 dark:text-white"
+                        required
+                    />
+                </div>
+            </div>
+            
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Symptoms & Diagnosis Notes</label>
+              <textarea
+                value={symptoms}
+                onChange={(e) => setSymptoms(e.target.value)}
+                placeholder="Describe symptoms (e.g., High fever, cough, body pain)..."
+                rows={4}
+                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-teal-500 text-slate-900 dark:text-white resize-none"
+                required
+              />
+            </div>
+            
+            <div className="bg-amber-50 dark:bg-amber-900/20 p-4 rounded-xl border border-amber-100 dark:border-amber-800">
+                <p className="text-sm text-amber-800 dark:text-amber-200">
+                    <strong>Note:</strong> The AI Doctor will analyze these symptoms and generate a digital prescription. This is for demonstration purposes.
+                </p>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-4 rounded-xl transition-all shadow-md flex justify-center items-center gap-2 disabled:opacity-70"
+            >
+              {loading ? (
+                 <>
+                   <div className="animate-spin h-5 w-5 border-2 border-white border-t-transparent rounded-full"></div>
+                   Generating Prescription...
+                 </>
+              ) : 'Generate Prescription'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-4xl mx-auto animate-fade-in">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+        <div>
+            <h2 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center gap-3">
+            <span className="flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400">
+                📄
+            </span>
+            Prescriptions
+            </h2>
+            <p className="text-slate-500 dark:text-slate-400 mt-1 ml-13">View and download your digital prescriptions.</p>
+        </div>
+        
+        <button
+          onClick={() => setView('create')}
+          className="bg-teal-600 hover:bg-teal-700 text-white px-5 py-2.5 rounded-xl font-bold shadow-sm flex items-center gap-2 transition-all"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+          </svg>
+          Request Prescription
+        </button>
+      </div>
+
+      {loading && view === 'list' ? (
+         <div className="flex justify-center py-20">
+            <div className="animate-spin h-10 w-10 border-4 border-teal-500 border-t-transparent rounded-full"></div>
+         </div>
+      ) : prescriptions.length === 0 ? (
+        <div className="bg-white dark:bg-slate-800 rounded-3xl p-12 text-center border border-slate-200 dark:border-slate-700">
+           <div className="inline-block p-6 rounded-full bg-slate-50 dark:bg-slate-700 mb-4">
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-12 w-12 text-slate-300 dark:text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+           </div>
+           <p className="text-lg font-bold text-slate-800 dark:text-white">No Prescriptions Yet</p>
+           <p className="text-slate-500 dark:text-slate-400">Request a new prescription to get started.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {prescriptions.map((rx) => (
+                <div key={rx.id} className="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-sm border border-slate-200 dark:border-slate-700 hover:shadow-lg transition-all">
+                    <div className="flex justify-between items-start mb-4">
+                        <div>
+                            <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wide mb-1">Diagnosis</p>
+                            <h3 className="text-lg font-bold text-slate-900 dark:text-white">{rx.diagnosis}</h3>
+                        </div>
+                        <span className="text-xs font-semibold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-3 py-1 rounded-full">
+                            {rx.date}
+                        </span>
+                    </div>
+                    
+                    <div className="mb-4">
+                        <p className="text-sm text-slate-500 dark:text-slate-400">Dr. {rx.doctorName}</p>
+                        <p className="text-xs text-slate-400 dark:text-slate-500">{rx.doctorSpecialization}</p>
+                    </div>
+
+                    <div className="bg-slate-50 dark:bg-slate-900/50 rounded-xl p-4 mb-4 space-y-2">
+                        {rx.medicines.slice(0, 2).map((med, idx) => (
+                            <div key={idx} className="flex justify-between text-sm">
+                                <span className="font-medium text-slate-700 dark:text-slate-200">{med.name}</span>
+                                <span className="text-slate-500 dark:text-slate-400">{med.frequency}</span>
+                            </div>
+                        ))}
+                        {rx.medicines.length > 2 && (
+                            <p className="text-xs text-slate-400 dark:text-slate-500 italic">+ {rx.medicines.length - 2} more medicines</p>
+                        )}
+                    </div>
+
+                    <div className="flex justify-between items-center pt-4 border-t border-slate-100 dark:border-slate-700">
+                         <div className="flex items-center gap-2 text-xs text-green-600 dark:text-green-400 font-medium">
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                                <path fillRule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                            </svg>
+                            Signed
+                         </div>
+                         <button 
+                            onClick={() => generatePDF(rx)}
+                            className="text-teal-600 dark:text-teal-400 hover:text-teal-700 dark:hover:text-teal-300 font-bold text-sm flex items-center gap-1"
+                         >
+                            Download PDF
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                            </svg>
+                         </button>
+                    </div>
+                </div>
+            ))}
+        </div>
+      )}
+    </div>
+  );
+};

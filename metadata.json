@@ -1,0 +1,7 @@
+{
+  "name": "Copy of HealthMate AI",
+  "description": "A patient-friendly healthcare assistant for finding medicines and basic symptom checking.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}
